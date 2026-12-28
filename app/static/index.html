@@ -1,0 +1,187 @@
+mkdir -p app/static
+cat << 'EOF' > app/static/index.html
+
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PyCloud</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 780px; margin: 2rem auto; padding: 0 1rem; background: #0f172a; color: #e2e8f0; }
+    .card { background: #1e293b; border-radius: 10px; padding: 1rem; margin-bottom: 1rem; }
+    input, button { padding: 0.55rem 0.8rem; border-radius: 6px; border: 1px solid #334155; }
+    input { background: #0f172a; color: #f8fafc; }
+    button { background: #2563eb; color: white; border: none; cursor: pointer; }
+    button.danger { background: #dc2626; }
+    button.secondary { background: #475569; }
+    table { width: 100%; border-collapse: collapse; margin-top: 0.75rem; }
+    th, td { text-align: left; padding: 0.6rem; border-bottom: 1px solid #334155; }
+    .row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+    #status { margin-top: 0.5rem; font-size: 0.9rem; color: #93c5fd; }
+  </style>
+</head>
+<body>
+  <h1>PyCloud</h1>
+
+  <div class="card">
+    <div class="row">
+      <input id="apiKey" type="password" placeholder="Pega tu CLOUD_API_KEY" style="flex:1; min-width:220px;">
+      <button onclick="saveKey()">Guardar clave</button>
+      <button class="secondary" onclick="loadFiles()">Actualizar</button>
+    </div>
+    <div id="status">Listo.</div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <input id="fileInput" type="file" style="flex:1;">
+      <button onclick="uploadFile()">Subir archivo</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <table>
+      <thead>
+        <tr>
+          <th>Archivo</th>
+          <th>Tamaño</th>
+          <th>Acciones</th>
+        </tr>
+      </thead>
+      <tbody id="filesBody"></tbody>
+    </table>
+  </div>
+
+  <script>
+    const keyEl = document.getElementById("apiKey");
+    const statusEl = document.getElementById("status");
+    const bodyEl = document.getElementById("filesBody");
+
+    keyEl.value = localStorage.getItem("pycloud_key") || "";
+
+    function setStatus(msg) { statusEl.textContent = msg; }
+
+    function authHeaders() {
+      return { "x-api-key": keyEl.value.trim() };
+    }
+
+    function saveKey() {
+      localStorage.setItem("pycloud_key", keyEl.value.trim());
+      setStatus("Clave guardada en este navegador.");
+      loadFiles();
+    }
+
+    function formatSize(bytes) {
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    async function loadFiles() {
+      if (!keyEl.value.trim()) {
+        setStatus("Ingresa tu API key para cargar los archivos.");
+        return;
+      }
+      const res = await fetch("/files", { headers: authHeaders() });
+      if (!res.ok) {
+        setStatus(`Error al listar (${res.status}). Revisa tu clave.`);
+        bodyEl.innerHTML = "";
+        return;
+      }
+      const data = await res.json();
+      const files = data.files || [];
+      bodyEl.innerHTML = "";
+
+      for (const f of files) {
+        const tr = document.createElement("tr");
+        const tdName = document.createElement("td");
+        tdName.textContent = f.name;
+
+        const tdSize = document.createElement("td");
+        tdSize.textContent = formatSize(f.size_bytes ?? 0);
+
+        const tdActions = document.createElement("td");
+        tdActions.className = "row";
+
+        const dlBtn = document.createElement("button");
+        dlBtn.textContent = "Descargar";
+        dlBtn.onclick = () => downloadFile(f.name);
+
+        const delBtn = document.createElement("button");
+        delBtn.textContent = "Eliminar";
+        delBtn.className = "danger";
+        delBtn.onclick = () => deleteFile(f.name);
+
+        tdActions.append(dlBtn, delBtn);
+        tr.append(tdName, tdSize, tdActions);
+        bodyEl.appendChild(tr);
+      }
+      setStatus(`Archivos cargados: ${files.length}`);
+    }
+
+    async function uploadFile() {
+      const input = document.getElementById("fileInput");
+      if (!input.files.length) {
+        setStatus("Selecciona un archivo primero.");
+        return;
+      }
+      const fd = new FormData();
+      fd.append("file", input.files[0]);
+
+      setStatus("Subiendo...");
+      const res = await fetch("/upload", {
+        method: "POST",
+        headers: authHeaders(),
+        body: fd
+      });
+      if (!res.ok) {
+        setStatus(`Error al subir (${res.status}).`);
+        return;
+      }
+      input.value = "";
+      setStatus("Archivo subido.");
+      loadFiles();
+    }
+
+    async function downloadFile(name) {
+      const res = await fetch(`/download/${encodeURIComponent(name)}`, {
+        headers: authHeaders()
+      });
+      if (!res.ok) {
+        setStatus(`Error al descargar (${res.status}).`);
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      a.click();
+      URL.revokeObjectURL(url);
+      setStatus(`Descargado: ${name}`);
+    }
+
+    async function deleteFile(name) {
+      const res = await fetch(`/files/${encodeURIComponent(name)}`, {
+        method: "DELETE",
+        headers: authHeaders()
+      });
+      if (res.status === 404 || res.status === 405) {
+        setStatus("Tu backend aún no tiene ruta DELETE /files/{name}.");
+        return;
+      }
+      if (!res.ok) {
+        setStatus(`Error al eliminar (${res.status}).`);
+        return;
+      }
+      setStatus(`Eliminado: ${name}`);
+      loadFiles();
+    }
+
+    if (keyEl.value.trim()) loadFiles();
+  </script>
+</body>
+</html>
+
+EOF

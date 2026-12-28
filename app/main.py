@@ -4,12 +4,22 @@ from pathlib import Path
 from fastapi import FastAPI, Depends, Header, HTTPException, UploadFile, File
 from fastapi.responses import FileResponse
 
-BASE_DIR = Path(os.getenv("CLOUD_STORAGE_DIR", "./storage")).resolve()
+STORAGE_DIR = Path(os.getenv("CLOUD_STORAGE_DIR", "./storage")).resolve()
+APP_DIR = Path(__file__).resolve().parent
+STATIC_DIR = APP_DIR / "static"
 API_KEY = os.getenv("CLOUD_API_KEY", "cambia-esta-clave-larga")
 CHUNK_SIZE = 1024 * 1024  # 1 MB
 
-BASE_DIR.mkdir(parents=True, exist_ok=True)
+STORAGE_DIR.mkdir(parents=True, exist_ok=True)
 app = FastAPI(title="Nube Personal Realme")
+
+
+@app.get("/", include_in_schema=False)
+def web_ui():
+    index_file = STATIC_DIR / "index.html"
+    if not index_file.exists():
+        raise HTTPException(status_code=404, detail="Interfaz no encontrada")
+    return FileResponse(index_file)
 
 
 def verify_auth(x_api_key: str = Header(default="")):
@@ -19,8 +29,8 @@ def verify_auth(x_api_key: str = Header(default="")):
 
 def safe_path(filename: str) -> Path:
     clean_name = re.sub(r'[\\/:*?"<>|]', "_", Path(filename).name)
-    target = (BASE_DIR / clean_name).resolve()
-    if BASE_DIR not in target.parents and target != BASE_DIR:
+    target = (STORAGE_DIR / clean_name).resolve()
+    if STORAGE_DIR not in target.parents and target != STORAGE_DIR:
         raise HTTPException(status_code=400, detail="Nombre de archivo inválido")
     return target
 
@@ -28,7 +38,7 @@ def safe_path(filename: str) -> Path:
 @app.get("/files", dependencies=[Depends(verify_auth)])
 def list_files():
     items = []
-    for p in sorted(BASE_DIR.iterdir()):
+    for p in sorted(STORAGE_DIR.iterdir()):
         if p.is_file():
             stat = p.stat()
             items.append({"name": p.name, "size_bytes": stat.st_size})
